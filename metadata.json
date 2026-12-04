@@ -1,0 +1,6 @@
+{
+  "name": "Realme Browser",
+  "description": "Lightweight, fast privacy-focused Android web browser with per-site PIN lock, multi-tab browsing, and zero history retention.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
