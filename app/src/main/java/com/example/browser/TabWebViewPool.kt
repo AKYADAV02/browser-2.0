@@ -5,25 +5,32 @@ import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
+import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
+import android.webkit.PermissionRequest
 import android.webkit.RenderProcessGoneDetail
+import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import com.example.security.UrlHostMatcher
 import java.io.ByteArrayInputStream
 
 class TabWebViewPool(
   private val context: Context,
   private val viewModel: BrowserViewModel,
   private val onDownload: (url: String, userAgent: String, contentDisposition: String, mimeType: String) -> Unit,
+  private val onShowFileChooser: (callback: ValueCallback<Array<Uri>>, params: WebChromeClient.FileChooserParams) -> Boolean,
+  private val onWebPermissionRequest: (host: String, request: PermissionRequest) -> Unit,
+  private val onWebPermissionCanceled: (request: PermissionRequest) -> Unit,
 ) {
   private val webViews = mutableMapOf<String, WebView>()
   private val mainHandler = Handler(Looper.getMainLooper())
@@ -128,6 +135,7 @@ class TabWebViewPool(
       displayZoomControls = false
       setSupportZoom(true)
       setSupportMultipleWindows(false)
+      mediaPlaybackRequiresUserGesture = false
       allowFileAccess = false
       allowContentAccess = false
       @Suppress("DEPRECATION")
@@ -154,6 +162,43 @@ class TabWebViewPool(
 
         override fun onReceivedTitle(view: WebView?, title: String?) {
           viewModel.onTitleReceived(tabId, title)
+        }
+
+        override fun onShowFileChooser(
+          webView: WebView?,
+          filePathCallback: ValueCallback<Array<Uri>>?,
+          fileChooserParams: FileChooserParams?,
+        ): Boolean {
+          if (filePathCallback == null || fileChooserParams == null) {
+            filePathCallback?.onReceiveValue(null)
+            return false
+          }
+          if (viewModel.isUrlBlockedForTab(tabId, webView?.url)) {
+            filePathCallback.onReceiveValue(null)
+            return false
+          }
+          return onShowFileChooser(filePathCallback, fileChooserParams)
+        }
+
+        override fun onPermissionRequest(request: PermissionRequest?) {
+          val req = request ?: return
+          mainHandler.post {
+            val currentUrl = webViews[tabId]?.url ?: req.origin?.toString()
+            if (viewModel.isUrlBlockedForTab(tabId, currentUrl)) {
+              req.deny()
+              return@post
+            }
+            val host =
+              UrlHostMatcher.extractNormalizedHost(currentUrl)
+                ?: req.origin?.host
+                ?: "this site"
+            onWebPermissionRequest(host, req)
+          }
+        }
+
+        override fun onPermissionRequestCanceled(request: PermissionRequest?) {
+          val req = request ?: return
+          mainHandler.post { onWebPermissionCanceled(req) }
         }
       }
 

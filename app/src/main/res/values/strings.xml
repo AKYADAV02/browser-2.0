@@ -45,4 +45,13 @@
     <string name="error_pin_locked_out">Too many wrong attempts. Try again in %1$ds.</string>
     <string name="download_started">Downloading %1$s</string>
     <string name="download_unsupported">Only HTTP and HTTPS downloads are supported.</string>
+    <string name="file_chooser_title">Choose photo, video, or file</string>
+    <string name="permission_site_title">Site Permission</string>
+    <string name="permission_site_message">Allow %1$s to access your %2$s?</string>
+    <string name="permission_camera">camera</string>
+    <string name="permission_microphone">microphone</string>
+    <string name="permission_camera_and_microphone">camera and microphone</string>
+    <string name="permission_allow">Allow</string>
+    <string name="permission_deny">Deny</string>
+    <string name="permission_denied_notice">Permission denied for %1$s.</string>
 </resources>
