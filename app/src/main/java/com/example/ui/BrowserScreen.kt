@@ -157,6 +157,42 @@ fun BrowserScreen(
     }
   }
 
+  // Classy website-enter transition with soft zoom + rose-gold silk shimmer right after finale.
+  val isCelebrating = uiState.unlockCelebration != null
+  var wasCelebrating by remember { mutableStateOf(false) }
+  val siteEnterAlpha = remember { Animatable(1f) }
+  val siteEnterScale = remember { Animatable(1f) }
+  val siteRevealShimmer = remember { Animatable(0f) }
+  LaunchedEffect(isCelebrating) {
+    if (isCelebrating) {
+      wasCelebrating = true
+    } else if (wasCelebrating) {
+      wasCelebrating = false
+      siteEnterAlpha.snapTo(0.08f)
+      siteEnterScale.snapTo(0.93f)
+      siteRevealShimmer.snapTo(0.01f)
+      launch {
+        siteEnterAlpha.animateTo(
+          1f,
+          animationSpec = tween(durationMillis = 480, easing = FastOutSlowInEasing),
+        )
+      }
+      launch {
+        siteEnterScale.animateTo(
+          1f,
+          animationSpec = spring(dampingRatio = 0.80f, stiffness = 260f),
+        )
+      }
+      launch {
+        siteRevealShimmer.animateTo(
+          1f,
+          animationSpec = tween(durationMillis = 680, easing = FastOutSlowInEasing),
+        )
+        siteRevealShimmer.snapTo(0f)
+      }
+    }
+  }
+
   var backSwipeProgress by remember { mutableFloatStateOf(0f) }
   val canHandleBack = activeTab.canGoBack || uiState.tabs.size > 1
 
@@ -181,11 +217,12 @@ fun BrowserScreen(
     viewModel.onAddressSubmitted(text)
   }
 
-  Scaffold(
-    snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
-    contentWindowInsets = WindowInsets(0, 0, 0, 0),
-    containerColor = MaterialTheme.colorScheme.background,
-  ) { _ ->
+  Box(modifier = Modifier.fillMaxSize()) {
+    Scaffold(
+      snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+      contentWindowInsets = WindowInsets(0, 0, 0, 0),
+      containerColor = MaterialTheme.colorScheme.background,
+    ) { _ ->
     Column(
       modifier =
         Modifier
@@ -400,9 +437,9 @@ fun BrowserScreen(
             .fillMaxWidth()
             .background(MaterialTheme.colorScheme.background)
             .graphicsLayer {
-              alpha = tabTransitionAlpha.value
-              scaleX = tabTransitionScale.value
-              scaleY = tabTransitionScale.value
+              alpha = tabTransitionAlpha.value * siteEnterAlpha.value
+              scaleX = tabTransitionScale.value * siteEnterScale.value
+              scaleY = tabTransitionScale.value * siteEnterScale.value
             },
       ) {
         AndroidView(
@@ -440,6 +477,32 @@ fun BrowserScreen(
             BrowserStartPage(
               onNavigate = { input -> viewModel.onAddressSubmitted(input) },
               modifier = Modifier.fillMaxSize(),
+            )
+          }
+        }
+
+        val shimmerP = siteRevealShimmer.value
+        if (shimmerP > 0f && shimmerP < 1f) {
+          Canvas(modifier = Modifier.fillMaxSize()) {
+            val fade = (1f - shimmerP).coerceIn(0f, 1f)
+            val sweepStart = Offset(size.width * (shimmerP * 1.6f - 0.5f), 0f)
+            val sweepEnd = Offset(sweepStart.x + size.width * 0.55f, size.height)
+            drawRect(
+              brush =
+                Brush.linearGradient(
+                  colors =
+                    listOf(
+                      Color.Transparent,
+                      Color(0xFFFFB3C6).copy(alpha = 0.24f * fade),
+                      Color(0xFFFFE5EC).copy(alpha = 0.30f * fade),
+                      Color.Transparent,
+                    ),
+                  start = sweepStart,
+                  end = sweepEnd,
+                ),
+            )
+            drawRect(
+              color = Color(0xFFE11D48).copy(alpha = 0.16f * fade * fade),
             )
           }
         }
@@ -576,6 +639,14 @@ fun BrowserScreen(
           }
         }
       }
+    }
+    }
+
+    uiState.unlockCelebration?.let { celebration ->
+      UnlockCelebrationOverlay(
+        celebration = celebration,
+        onDismiss = { viewModel.dismissUnlockCelebration() },
+      )
     }
   }
 

@@ -251,11 +251,7 @@ class TabWebViewPool(
           val currentUrl = url ?: return
           if (viewModel.isUrlBlockedForTab(tabId, currentUrl)) {
             view?.stopLoading()
-            if (view?.canGoBack() == true) {
-              view.loadUrl(BrowserTabState.ABOUT_BLANK)
-            } else {
-              view?.loadUrl(BrowserTabState.ABOUT_BLANK)
-            }
+            view?.loadUrl(BrowserTabState.ABOUT_BLANK)
             viewModel.onBlockedNavigation(tabId, currentUrl, PendingNavAction.LoadUrl(currentUrl))
             return
           }

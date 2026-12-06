@@ -73,6 +73,15 @@ sealed interface WebViewCommand {
   data class DestroyTab(val tabId: String) : WebViewCommand
 }
 
+data class UnlockCelebrationState(
+  val id: String = UUID.randomUUID().toString(),
+  val tabId: String,
+  val message: String?,
+  val choreographyIndex: Int,
+  val seed: Long,
+  val teddyVariant: Int = 0,
+)
+
 data class BrowserUiState(
   val tabs: List<BrowserTabState> = listOf(BrowserTabState()),
   val activeTabId: String = tabs.first().id,
@@ -80,6 +89,7 @@ data class BrowserUiState(
   val hasPin: Boolean = false,
   val pinDialog: PinDialogState? = null,
   val isTabsSheetOpen: Boolean = false,
+  val unlockCelebration: UnlockCelebrationState? = null,
 ) {
   val activeTab: BrowserTabState
     get() = tabs.firstOrNull { it.id == activeTabId } ?: tabs.first()

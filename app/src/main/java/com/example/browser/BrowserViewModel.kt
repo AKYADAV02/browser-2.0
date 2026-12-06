@@ -6,6 +6,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.security.PinLockStore
 import com.example.security.PinVerificationOutcome
+import com.example.security.UnlockComboPicker
 import com.example.security.UrlHostMatcher
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -21,6 +22,7 @@ import kotlinx.coroutines.launch
 class BrowserViewModel(application: Application) : AndroidViewModel(application) {
 
   private val pinLockStore = PinLockStore(application.applicationContext)
+  private val unlockComboPicker = UnlockComboPicker(application.applicationContext)
 
   private val initialTab = BrowserTabState()
   private val _uiState =
@@ -51,16 +53,29 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     return lockedHost !in tab.unlockedHosts
   }
 
-  fun isHostLocked(url: String?): Boolean {
-    return UrlHostMatcher.findMatchingLockedHost(url, _uiState.value.lockedHosts) != null
-  }
-
   fun onAddressSubmitted(rawInput: String) {
     val resolvedUrl = UrlHostMatcher.resolveInputToUrl(rawInput)
-    val activeTab = _uiState.value.activeTab
+    val state = _uiState.value
+    val activeTab = state.activeTab
+    val nextUnlockedHosts =
+      updatedUnlockedHostsForNavigation(
+        currentUrl = activeTab.url,
+        targetUrl = resolvedUrl,
+        currentUnlockedHosts = activeTab.unlockedHosts,
+        lockedHosts = state.lockedHosts,
+      )
+    if (nextUnlockedHosts != activeTab.unlockedHosts) {
+      updateTab(activeTab.id) { it.copy(unlockedHosts = nextUnlockedHosts) }
+    }
     if (resolvedUrl == BrowserTabState.ABOUT_BLANK) {
       updateTab(activeTab.id) {
-        it.copy(url = BrowserTabState.ABOUT_BLANK, title = "", progress = 0, isLoading = false)
+        it.copy(
+          url = BrowserTabState.ABOUT_BLANK,
+          title = "",
+          progress = 0,
+          isLoading = false,
+          unlockedHosts = nextUnlockedHosts,
+        )
       }
       _commands.tryEmit(WebViewCommand.LoadUrl(activeTab.id, BrowserTabState.ABOUT_BLANK))
       return
@@ -85,10 +100,21 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
   }
 
   fun requestGoBack(tabId: String, targetBackUrl: String?) {
-    val tab = _uiState.value.tabs.firstOrNull { it.id == tabId } ?: return
+    val state = _uiState.value
+    val tab = state.tabs.firstOrNull { it.id == tabId } ?: return
     if (!tab.canGoBack) return
-    val lockedHost = UrlHostMatcher.findMatchingLockedHost(targetBackUrl, _uiState.value.lockedHosts)
-    if (lockedHost != null && lockedHost !in tab.unlockedHosts && targetBackUrl != null) {
+    val nextUnlockedHosts =
+      updatedUnlockedHostsForNavigation(
+        currentUrl = tab.url,
+        targetUrl = targetBackUrl,
+        currentUnlockedHosts = tab.unlockedHosts,
+        lockedHosts = state.lockedHosts,
+      )
+    if (nextUnlockedHosts != tab.unlockedHosts) {
+      updateTab(tabId) { it.copy(unlockedHosts = nextUnlockedHosts) }
+    }
+    val lockedHost = UrlHostMatcher.findMatchingLockedHost(targetBackUrl, state.lockedHosts)
+    if (lockedHost != null && lockedHost !in nextUnlockedHosts && targetBackUrl != null) {
       openUnlockDialog(tabId, lockedHost, targetBackUrl, PendingNavAction.GoBack)
     } else {
       _commands.tryEmit(WebViewCommand.GoBack(tabId))
@@ -96,11 +122,22 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
   }
 
   fun requestGoForward(tabId: String, targetForwardUrl: String?) {
-    val tab = _uiState.value.tabs.firstOrNull { it.id == tabId } ?: return
+    val state = _uiState.value
+    val tab = state.tabs.firstOrNull { it.id == tabId } ?: return
     if (!tab.canGoForward) return
+    val nextUnlockedHosts =
+      updatedUnlockedHostsForNavigation(
+        currentUrl = tab.url,
+        targetUrl = targetForwardUrl,
+        currentUnlockedHosts = tab.unlockedHosts,
+        lockedHosts = state.lockedHosts,
+      )
+    if (nextUnlockedHosts != tab.unlockedHosts) {
+      updateTab(tabId) { it.copy(unlockedHosts = nextUnlockedHosts) }
+    }
     val lockedHost =
-      UrlHostMatcher.findMatchingLockedHost(targetForwardUrl, _uiState.value.lockedHosts)
-    if (lockedHost != null && lockedHost !in tab.unlockedHosts && targetForwardUrl != null) {
+      UrlHostMatcher.findMatchingLockedHost(targetForwardUrl, state.lockedHosts)
+    if (lockedHost != null && lockedHost !in nextUnlockedHosts && targetForwardUrl != null) {
       openUnlockDialog(tabId, lockedHost, targetForwardUrl, PendingNavAction.GoForward)
     } else {
       _commands.tryEmit(WebViewCommand.GoForward(tabId))
@@ -159,6 +196,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
   }
 
   fun onPageStarted(tabId: String, url: String, canGoBack: Boolean, canGoForward: Boolean) {
+    val lockedHosts = _uiState.value.lockedHosts
     updateTab(tabId) {
       it.copy(
         url = url,
@@ -166,16 +204,31 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         progress = if (url == BrowserTabState.ABOUT_BLANK) 0 else 10,
         canGoBack = canGoBack,
         canGoForward = canGoForward,
+        unlockedHosts =
+          updatedUnlockedHostsForNavigation(
+            currentUrl = it.url,
+            targetUrl = url,
+            currentUnlockedHosts = it.unlockedHosts,
+            lockedHosts = lockedHosts,
+          ),
       )
     }
   }
 
   fun onVisitedHistoryUpdated(tabId: String, url: String, canGoBack: Boolean, canGoForward: Boolean) {
+    val lockedHosts = _uiState.value.lockedHosts
     updateTab(tabId) {
       it.copy(
         url = url,
         canGoBack = canGoBack,
         canGoForward = canGoForward,
+        unlockedHosts =
+          updatedUnlockedHostsForNavigation(
+            currentUrl = it.url,
+            targetUrl = url,
+            currentUnlockedHosts = it.unlockedHosts,
+            lockedHosts = lockedHosts,
+          ),
       )
     }
   }
@@ -187,6 +240,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     canGoBack: Boolean,
     canGoForward: Boolean,
   ) {
+    val lockedHosts = _uiState.value.lockedHosts
     updateTab(tabId) {
       it.copy(
         url = url,
@@ -195,6 +249,13 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         progress = 100,
         canGoBack = canGoBack,
         canGoForward = canGoForward,
+        unlockedHosts =
+          updatedUnlockedHostsForNavigation(
+            currentUrl = it.url,
+            targetUrl = url,
+            currentUnlockedHosts = it.unlockedHosts,
+            lockedHosts = lockedHosts,
+          ),
       )
     }
   }
@@ -267,6 +328,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
           tabs = listOf(replacement),
           activeTabId = replacement.id,
           isTabsSheetOpen = false,
+          unlockCelebration = null,
         )
       }
       return
@@ -285,6 +347,8 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
       it.copy(
         tabs = remainingTabs,
         activeTabId = nextActiveId,
+        unlockCelebration =
+          if (it.unlockCelebration?.tabId == tabId) null else it.unlockCelebration,
       )
     }
   }
@@ -355,6 +419,10 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     _uiState.update { it.copy(pinDialog = null) }
   }
 
+  fun dismissUnlockCelebration() {
+    _uiState.update { it.copy(unlockCelebration = null) }
+  }
+
   fun submitUnlockSitePin(pinInput: String) {
     val dialog = _uiState.value.pinDialog as? PinDialogState.UnlockSite ?: return
     val chars = pinInput.toCharArray()
@@ -367,9 +435,20 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
 
     when (outcome) {
       is PinVerificationOutcome.Success -> {
+        val animSpec = unlockComboPicker.nextAnimationSpec()
+        val unlockMessage = unlockComboPicker.nextMessageIfReady()
+        val celebration =
+          UnlockCelebrationState(
+            tabId = dialog.tabId,
+            message = unlockMessage,
+            choreographyIndex = animSpec.choreographyIndex,
+            seed = animSpec.seed,
+            teddyVariant = animSpec.teddyVariant,
+          )
         _uiState.update { state ->
           state.copy(
             pinDialog = null,
+            unlockCelebration = celebration,
             tabs =
               state.tabs.map { tab ->
                 if (tab.id == dialog.tabId) {
@@ -610,6 +689,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     _uiState.update { current ->
       current.copy(
         pinDialog = null,
+        unlockCelebration = null,
         tabs =
           current.tabs.map { tab ->
             if (tab.id in lockedTabIds) {
@@ -660,6 +740,30 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
       state.copy(
         tabs = state.tabs.map { if (it.id == tabId) transform(it) else it },
       )
+    }
+  }
+
+  companion object {
+    /**
+     * Re-locks a previously unlocked host immediately whenever a tab navigates back or away
+     * from that locked website, while keeping subpage navigation within the same locked site
+     * smooth and unlocked.
+     */
+    internal fun updatedUnlockedHostsForNavigation(
+      currentUrl: String?,
+      targetUrl: String?,
+      currentUnlockedHosts: Set<String>,
+      lockedHosts: Set<String>,
+    ): Set<String> {
+      if (currentUnlockedHosts.isEmpty()) return currentUnlockedHosts
+      val currentLockedHost =
+        UrlHostMatcher.findMatchingLockedHost(currentUrl, lockedHosts) ?: return currentUnlockedHosts
+      val targetLockedHost = UrlHostMatcher.findMatchingLockedHost(targetUrl, lockedHosts)
+      return if (currentLockedHost != targetLockedHost) {
+        currentUnlockedHosts - currentLockedHost
+      } else {
+        currentUnlockedHosts
+      }
     }
   }
 }
